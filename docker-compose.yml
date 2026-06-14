@@ -79,22 +79,6 @@ services:
       DB_SQLITE_FILE: "/config/database.sqlite"
       DISABLE_IPV6: 'true'
 
-  # Portainer - WebUI for Containers
-  portainer:
-    <<: *common-keys-core # See EXTENSION FIELDS at the top
-    container_name: portainer
-    image: portainer/portainer-ce:latest
-    command: -H unix:///var/run/docker.sock # Use Docker Socket Proxy and comment this line out, for improved security.
-    # command: -H tcp://socket-proxy:2375 # Use this instead, if you have Socket Proxy enabled.
-    networks:
-      - nginx_proxy
-#    ports: 
-#      - "9000:9000"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro # Use Docker Socket Proxy and comment this line out, for improved security.
-      - $DOCKERDIR/portainer/data:/data # Change to local directory if you want to save/transfer config locally.
-    environment:
-      - TZ=$TZ
 
   # Heimdall - Application Dashboard
   heimdall:
@@ -372,24 +356,6 @@ services:
     environment:
       <<: *default-tz-puid-pgid
 
-  # Picard - Music Library Tagging and Management
-  picard:
-    <<: *common-keys-apps # See EXTENSION FIELDS at the top
-    image: mikenye/picard:latest
-    container_name: picard
-    ports:
-      - "5800:5800"
-    volumes:
-      - $DATADIR:/data:rw
-      - $DOCKERDIR/picard:/config:rw
-      - /dev/shm:/dev/shm
-    environment:
-      #USER_ID: $PUID
-      #GROUP_ID: $PGID
-      TZ: $TZ
-      #UMASK: 002
-      DISPLAY_WIDTH: 1600
-      DISPLAY_HEIGHT: 960
 
   # Handbrake - Video Conversion (Transcoding and compression)
   # handbrake:
