@@ -1,18 +1,18 @@
-version: "3.9"
+version: "3.6"
 
 ########################### NETWORKS
-# You may customize the network subnet (192.168.89.0/24) below as you please.
+# You may customize the network subnet (10.1.1.0/24) below as you please.
 # Docker Compose version 3.5 or higher required to define networks this way.
 
 networks:
   default:
     driver: bridge
-  npm_proxy:
-    name: npm_proxy
+  nginx_proxy:
+    name: nginx_proxy
     driver: bridge
     ipam:
       config:
-        - subnet: 192.168.89.0/24
+        - subnet: 10.1.1.0/24
   # If you decide to use Socket Proxy, you need socket_proxy network as we. See https://www.smarthomebeginner.com/traefik-docker-security-best-practices/#9_Use_a_Docker_Socket_Proxy
 
 ########################### EXTENSION FIELDS
@@ -28,7 +28,7 @@ x-environment: &default-tz-puid-pgid
 # Keys common to some of the core services that we always to automatically restart on failure
 x-common-keys-core: &common-keys-core
   networks:
-    - npm_proxy
+    - nginx_proxy
   security_opt:
     - no-new-privileges:true
   restart: always
@@ -36,7 +36,7 @@ x-common-keys-core: &common-keys-core
 # Keys common to some of the dependent services/apps
 x-common-keys-apps: &common-keys-apps
   networks:
-    - npm_proxy
+    - nginx_proxy
   security_opt:
     - no-new-privileges:true
   restart: unless-stopped
@@ -44,10 +44,10 @@ x-common-keys-apps: &common-keys-apps
 # Keys common to some of the services in media-services.txt
 x-common-keys-media: &common-keys-media
   networks:
-    - npm_proxy
+    - nginx_proxy
   security_opt:
     - no-new-privileges:true
-  restart: "no"
+  restart: unless-stopped
 
 ########################### SERVICES
 services:
@@ -55,26 +55,26 @@ services:
   ############################# FRONTENDS
 
   # Nginx Proxy Manager - Reverse Proxy with LetsEncrypt
-  npm:
+  nginxpm:
     <<: *common-keys-core # See EXTENSION FIELDS at the top
     container_name: nginx-proxy-manager
     image: 'jc21/nginx-proxy-manager:latest'
     # For Static IP
     networks:
     # For Static IP
-      npm_proxy:
-        ipv4_address: 192.168.89.254 # You can specify a static IP
+      nginx_proxy:
+        ipv4_address: 10.1.1.254 # You can specify a static IP
     # For Dynamic IP
     # networks:
-    #  - npm_proxy
+    #  - nginx_proxy
     ports:
       - '80:80' # Public HTTP Port. Port Forwarding on Router is ON.
       - '443:443' # Public HTTPS Port. Port Forwarding on Router is ON.
-      - '81:81' # Admin Web Port. Port Forwarding on Router is OFF. Internal Home Network Access only - 192.168.89.254:81.
+      - '81:81' # Admin Web Port. Port Forwarding on Router is OFF. Internal Home Network Access only - 10.1.1.254:81.
     volumes:
-      - $DOCKERDIR/appdata/npm/config:/config 
-      - $DOCKERDIR/appdata/npm/letsencrypt:/etc/letsencrypt
-      - $DOCKERDIR/appdata/npm/data:/data
+      - $DOCKERDIR/npm/config:/config 
+      - $DOCKERDIR/npm/letsencrypt:/etc/letsencrypt
+      - $DOCKERDIR/npm/data:/data
     environment:
       DB_SQLITE_FILE: "/config/database.sqlite"
       DISABLE_IPV6: 'true'
@@ -87,12 +87,12 @@ services:
     command: -H unix:///var/run/docker.sock # Use Docker Socket Proxy and comment this line out, for improved security.
     # command: -H tcp://socket-proxy:2375 # Use this instead, if you have Socket Proxy enabled.
     networks:
-      - npm_proxy
-    ports: 
-      - "9000:9000"
+      - nginx_proxy
+#    ports: 
+#      - "9000:9000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro # Use Docker Socket Proxy and comment this line out, for improved security.
-      - $DOCKERDIR/appdata/portainer/data:/data # Change to local directory if you want to save/transfer config locally.
+      - $DOCKERDIR/portainer/data:/data # Change to local directory if you want to save/transfer config locally.
     environment:
       - TZ=$TZ
 
@@ -105,90 +105,78 @@ services:
       - "83:80" # 80 to 82 already taken by other services
       # - "444:443" # 443 used by Nginx Proxy Manager. Disabled because we will put Heimdall behind proxy.
     volumes:
-      - $DOCKERDIR/appdata/heimdall:/config
+      - $DOCKERDIR/heimdall:/config
     environment:
       <<: *default-tz-puid-pgid
 
   ############################# DOWNLOADERS
   
-  # nzbget - Binary newsgrabber (NZB downloader)
-  nzbget:
-    <<: *common-keys-apps # See EXTENSION FIELDS at the top
-    image: lscr.io/linuxserver/nzbget
-    container_name: nzbget
-    networks:
-      npm_proxy:
-        ipv4_address: 192.168.89.216
-    ports:
-      - "6789:6789"
-    volumes:
-      - $DOCKERDIR/appdata/nzbget:/config
-      - $DATADIR/downloads:/data/downloads
-    environment:
-      <<: *default-tz-puid-pgid
-
-  # TransmissionBT - Torrent Downloader
-  # For Proxmox LXC Containers - https://pve.proxmox.com/wiki/OpenVPN_in_LXC
-  transmission-vpn:
-    image: haugene/transmission-openvpn:latest
-    container_name: transmission-vpn
-    restart: unless-stopped
-    networks:
-      npm_proxy:
-        ipv4_address: 192.168.89.169
-    ports:
-      - "9091:9091"
-    cap_add:
-      - NET_ADMIN
-    devices:
-      - /dev/net/tun
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
-      - $DOCKERDIR/appdata/transmission-vpn/data:/data
-      - $DOCKERDIR/appdata/transmission-vpn/config:/config
-      - $DATADIR/downloads:/data/downloads
-    environment:
-      <<: *default-tz-puid-pgid
-      OPENVPN_PROVIDER: FASTESTVPN
-      OPENVPN_USERNAME: $FASTEST_USERNAME
-      OPENVPN_PASSWORD: $FASTEST_PASSWORD
-      LOCAL_NETWORK: "$LOCAL_NETWORK"
-      UMASK_SET: 2
-      TRANSMISSION_RPC_AUTHENTICATION_REQUIRED: "true"
-      TRANSMISSION_RPC_HOST_WHITELIST: "127.0.0.1,$SERVER_IP"
-      TRANSMISSION_RPC_PASSWORD: $TRANSMISSION_RPC_PASSWORD
-      TRANSMISSION_RPC_USERNAME: $TRANSMISSION_RPC_USERNAME
-      TRANSMISSION_UMASK: 002
-      TRANSMISSION_RATIO_LIMIT: 1.00
-      TRANSMISSION_RATIO_LIMIT_ENABLED: "true"
-      TRANSMISSION_ALT_SPEED_DOWN: 40000
-      TRANSMISSION_ALT_SPEED_ENABLED: "false"
-      TRANSMISSION_ALT_SPEED_UP: 250
-      TRANSMISSION_SPEED_LIMIT_DOWN: 80000
-      TRANSMISSION_SPEED_LIMIT_DOWN_ENABLED: "true"
-      TRANSMISSION_SPEED_LIMIT_UP: 500
-      TRANSMISSION_SPEED_LIMIT_UP_ENABLED: "true"
-      TRANSMISSION_INCOMPLETE_DIR: /data/downloads/torrents/incomplete
-      TRANSMISSION_INCOMPLETE_DIR_ENABLED: "true"
-      TRANSMISSION_WATCH_DIR: /data/downloads/torrents
-      TRANSMISSION_WATCH_DIR_ENABLED: "true"
-      TRANSMISSION_DOWNLOAD_DIR: /data/downloads/torrents
-      LOG_TO_STDOUT: "true"
-
   # qBittorrent - Torrent downloader without VPN
+  # qbittorrent:
+  #   <<: *common-keys-apps # See EXTENSION FIELDS at the top
+  #   image: lscr.io/linuxserver/qbittorrent:latest
+  #   container_name: qbittorrent
+  #   #network_mode: container:transmission-vpn # Passing network through Transmission Container if VPN is needed.
+  #   # Because I'm running gluetun from another docker-compose file..
+  #   networks: 
+  #     - gluetun
+  #   ports:
+  #     - "8080:8080"
+  #   volumes:
+  #     - $DOCKERDIR/qbittorrent:/config
+  #     - $DATADIR/downloads:/downloads # Ensure that downloads folder is set to /data/downloads in qBittorrent
+  #   environment:
+  #     <<: *default-tz-puid-pgid
+  #     UMASK_SET: 002
+
+  # Hotio version WITH VPN
   qbittorrent:
-    <<: *common-keys-apps # See EXTENSION FIELDS at the top
-    image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
-    #network_mode: container:transmission-vpn # Passing network through Transmission Container if VPN is needed.
+    image: ghcr.io/hotio/qbittorrent
     ports:
       - "8080:8080"
     volumes:
-      - $DOCKERDIR/appdata/qbittorrent:/config
-      - $DATADIR/downloads:/data/downloads # Ensure that downloads folder is set to /data/downloads in qBittorrent
+      # - /<host_folder_config>:/config
+      # - /<host_folder_data>:/data
+      - $DOCKERDIR/qbittorrent:/config
+      - $DATADIR:/data # Ensure that downloads folder is set to /data/downloads in qBittorrent
+    hostname: qbittorrent.jaarnet.au #
     environment:
-      <<: *default-tz-puid-pgid
-      UMASK_SET: 002
+      # - <<: *default-tz-puid-pgid
+      - TZ=$TZ
+      - PUID=$PUID
+      - PGID=$PGID
+      # - PUID=1000
+      # - PGID=1000
+      # - TZ=Etc/UTC
+      - UMASK=002
+      - UMASK_SET=002
+      - WEBUI_PORTS=8080/tcp,8080/udp
+      - VPN_ENABLED=true #
+      - VPN_CONF=wg0 # READ THIS
+      - VPN_PROVIDER=pia #
+      - VPN_LAN_NETWORK=10.27.27.12/24 #
+      - VPN_LAN_LEAK_ENABLED=false
+      # - VPN_EXPOSE_PORTS_ON_LAN #
+      - VPN_AUTO_PORT_FORWARD=true #
+      - VPN_AUTO_PORT_FORWARD_TO_PORTS= #
+      - VPN_KEEP_LOCAL_DNS=false #
+      - VPN_FIREWALL_TYPE=auto #
+      - VPN_HEALTHCHECK_ENABLED=false
+      - VPN_PIA_USER=p3990459 #
+      - VPN_PIA_PASS=rinT2Kty5y
+      - VPN_PIA_PREFERRED_REGION=AU Sydney #
+      - VPN_PIA_DIP_TOKEN=no #
+      - VPN_PIA_PORT_FORWARD_PERSIST=false #
+      - PRIVOXY_ENABLED=false
+      - UNBOUND_ENABLED=false #
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1 #
+      - net.ipv6.conf.all.disable_ipv6=1 #
+    devices:
+      - /dev/net/tun:/dev/net/tun # OPTIONAL, READ THIS
 
   ############################# PVRS
 
@@ -198,12 +186,12 @@ services:
     image: ghcr.io/linuxserver/prowlarr:develop
     container_name: prowlarr
     networks:
-      npm_proxy:
-        ipv4_address: 192.168.89.162
+      nginx_proxy:
+        ipv4_address: 10.1.1.162
     ports:
       - "9696:9696"
     volumes:
-      - $DOCKERDIR/appdata/prowlarr:/config
+      - $DOCKERDIR/prowlarr:/config
       - "/etc/localtime:/etc/localtime:ro"
     environment:
       <<: *default-tz-puid-pgid
@@ -214,14 +202,14 @@ services:
     image: lscr.io/linuxserver/lidarr:latest
     container_name: lidarr
     networks:
-      npm_proxy:
-        ipv4_address: 192.168.89.163
+      nginx_proxy:
+        ipv4_address: 10.1.1.163
     ports:
       - "8686:8686"
     volumes:
-      - $DOCKERDIR/appdata/lidarr:/config
+      - $DOCKERDIR/lidarr:/config
       - $DATADIR/downloads:/data/downloads
-      - $DATADIR/local/music:/data/media/music
+      - $DATADIR/music:/data/media/music
       - "/etc/localtime:/etc/localtime:ro"
     environment:
       <<: *default-tz-puid-pgid
@@ -232,12 +220,12 @@ services:
     image: lscr.io/linuxserver/radarr:nightly # latest was causing "Error parsing column 45"
     container_name: radarr
     networks:
-      npm_proxy:
-        ipv4_address: 192.168.89.164
+      nginx_proxy:
+        ipv4_address: 10.1.1.164
     ports:
       - "7878:7878"
     volumes:
-      - $DOCKERDIR/appdata/radarr:/config
+      - $DOCKERDIR/radarr:/config
       - $DATADIR:/data
       - "/etc/localtime:/etc/localtime:ro"
     environment:
@@ -249,12 +237,12 @@ services:
     image: lscr.io/linuxserver/sonarr
     container_name: sonarr
     networks:
-      npm_proxy:
-        ipv4_address: 192.168.89.167
+      nginx_proxy:
+        ipv4_address: 10.1.1.167
     ports:
       - "8989:8989"
     volumes:
-      - $DOCKERDIR/appdata/sonarr:/config
+      - $DOCKERDIR/sonarr:/config
       - $DATADIR:/data
       - "/etc/localtime:/etc/localtime:ro"
     environment:
@@ -268,7 +256,7 @@ services:
     ports:
       - "8987:8987"
     volumes:
-      - $DOCKERDIR/appdata/readarr:/config
+      - $DOCKERDIR/readarr:/config
       - $DATADIR:/data
       - "/etc/localtime:/etc/localtime:ro"
     environment:
@@ -287,10 +275,10 @@ services:
       - "4040:4040"
       - "4041:4041" #UPnp
     volumes:
-      - $DOCKERDIR/appdata/airsonic/podcasts:/data/podcasts
-      - $DOCKERDIR/appdata/airsonic/playlists:/data/playlists
-      - $DOCKERDIR/appdata/airsonic/config:/config
-      - $DATADIR/local/music:/data/music
+      - $DOCKERDIR/airsonic/podcasts:/data/podcasts
+      - $DOCKERDIR/airsonic/playlists:/data/playlists
+      - $DOCKERDIR/airsonic/config:/config
+      - $DATADIR/music:/data/music
     environment:
       <<: *default-tz-puid-pgid
       JAVA_OPTS: '-Dserver.forward-headers-strategy=native' # Optional - if you use a reverse-proxy
@@ -309,53 +297,53 @@ services:
       <<: *default-tz-puid-pgid
       UMASK_SET: 022
     volumes:
-      - $DOCKERDIR/appdata/jellyfin:/config
+      - $DOCKERDIR/jellyfin:/config
       - $DATADIR/downloads:/data/downloads
       - $DATADIR/media:/data/media
       - /dev/shm:/data/transcode # Offload transcoding to RAM if you have enough RAM
 
   # Plex - Media Server
-  plexms:
-    <<: *common-keys-media # See EXTENSION FIELDS at the top
-    image: plexinc/pms-docker:public
-    container_name: plexms
-    ports:
-      - "32400:32400/tcp"
-      - "3005:3005/tcp"
-      - "8324:8324/tcp"
-      - "32469:32469/tcp"
-      # - "1900:1900/udp" # Conflicts with xTeVe and Synology default ports
-      - "32410:32410/udp"
-      - "32412:32412/udp"
-      - "32413:32413/udp"
-      - "32414:32414/udp"
-      # - "33400:33400" # If you use Plex Web Tools
-    #devices:
-    #  - /dev/dri:/dev/dri # for harware transcoding
-    volumes:
-      - $DOCKERDIR/appdata/plexms:/config
-      - $DATADIR/media:/media
-      - /dev/shm:/transcode
-    environment:
-      TZ: $TZ
-      HOSTNAME: "dockerPlex"
-      PLEX_CLAIM_FILE: $PLEX_CLAIM
-      PLEX_UID: $PUID
-      PLEX_GID: $PGID
-      ADVERTISE_IP: http://$SERVER_IP:32400/
+  # plexms:
+  #   <<: *common-keys-media # See EXTENSION FIELDS at the top
+  #   image: plexinc/pms-docker:public
+  #   container_name: plexms
+  #   ports:
+  #     - "32400:32400/tcp"
+  #     - "3005:3005/tcp"
+  #     - "8324:8324/tcp"
+  #     - "32469:32469/tcp"
+  #     # - "1900:1900/udp" # Conflicts with xTeVe and Synology default ports
+  #     - "32410:32410/udp"
+  #     - "32412:32412/udp"
+  #     - "32413:32413/udp"
+  #     - "32414:32414/udp"
+  #     # - "33400:33400" # If you use Plex Web Tools
+  #   #devices:
+  #   #  - /dev/dri:/dev/dri # for harware transcoding
+  #   volumes:
+  #     - $DOCKERDIR/plexms:/config
+  #     - $DATADIR/media:/media
+  #     - /dev/shm:/transcode
+  #   environment:
+  #     TZ: $TZ
+  #     HOSTNAME: "dockerPlex"
+  #     PLEX_CLAIM_FILE: $PLEX_CLAIM
+  #     PLEX_UID: $PUID
+  #     PLEX_GID: $PGID
+  #     ADVERTISE_IP: http://$SERVER_IP:32400/
 
-  # Tautulli - Plex Stats and Monitoring
-  tautulli:
-    <<: *common-keys-media # See EXTENSION FIELDS at the top
-    image: linuxserver/tautulli:latest
-    container_name: tautulli
-    ports:
-      - "8181:8181"
-    volumes:
-      - $DOCKERDIR/appdata/tautulli/config:/config
-      - $DOCKERDIR/appdata/plexms/Library/Application Support/Plex Media Server/Logs:/logs:ro # For tautulli Plex log viewer
-    environment:
-      <<: *default-tz-puid-pgid
+  # # Tautulli - Plex Stats and Monitoring
+  # tautulli:
+  #   <<: *common-keys-media # See EXTENSION FIELDS at the top
+  #   image: linuxserver/tautulli:latest
+  #   container_name: tautulli
+  #   ports:
+  #     - "8181:8181"
+  #   volumes:
+  #     - $DOCKERDIR/tautulli/config:/config
+  #     - $DOCKERDIR/plexms/Library/Application Support/Plex Media Server/Logs:/logs:ro # For tautulli Plex log viewer
+  #   environment:
+  #     <<: *default-tz-puid-pgid
 
   # Ombi - Media Requests
   ombi:
@@ -365,7 +353,7 @@ services:
     ports:
       - "3579:3579"
     volumes:
-      - $DOCKERDIR/appdata/ombi:/config
+      - $DOCKERDIR/ombi:/config
     environment:
       <<: *default-tz-puid-pgid
 
@@ -379,7 +367,7 @@ services:
     ports:
       - "6767:6767"
     volumes:
-      - $DOCKERDIR/appdata/bazarr:/config
+      - $DOCKERDIR/bazarr:/config
       - $DATADIR/media:/data/media
     environment:
       <<: *default-tz-puid-pgid
@@ -393,38 +381,38 @@ services:
       - "5800:5800"
     volumes:
       - $DATADIR:/data:rw
-      - $DOCKERDIR/appdata/picard:/config:rw
+      - $DOCKERDIR/picard:/config:rw
       - /dev/shm:/dev/shm
     environment:
-      USER_ID: $PUID
-      GROUP_ID: $PGID
+      #USER_ID: $PUID
+      #GROUP_ID: $PGID
       TZ: $TZ
-      UMASK: 002
+      #UMASK: 002
       DISPLAY_WIDTH: 1600
       DISPLAY_HEIGHT: 960
 
   # Handbrake - Video Conversion (Transcoding and compression)
-  handbrake:
-    <<: *common-keys-apps # See EXTENSION FIELDS at the top
-    image: jlesage/handbrake:latest
-    container_name: handbrake
-    ports:
-      - "5801:5800"
-    volumes:
-      - $DATADIR/downloads:/data/downloads
-      - $DOCKERDIR/appdata/handbrake/config:/config
-      - $DOCKERDIR/appdata/handbrake/watch:/watch
-    environment:
-      USER_ID: $PUID
-      GROUP_ID: $PGID
-      UMASK: 002
-      TZ: $TZ
-      KEEP_APP_RUNNING: 1
-      CLEAN_TMP_DIR: 1
-      DISPLAY_WIDTH: 1600
-      DISPLAY_HEIGHT: 960
-      AUTOMATED_CONVERSION_KEEP_SOURCE: 1
-      VNC_PASSWORD: $HANDBRAKE_VNC_PASSWD
+  # handbrake:
+  #   <<: *common-keys-apps # See EXTENSION FIELDS at the top
+  #   image: jlesage/handbrake:latest
+  #   container_name: handbrake
+  #   ports:
+  #     - "5801:5800"
+  #   volumes:
+  #     - $DATADIR/downloads:/data/downloads
+  #     - $DOCKERDIR/handbrake/config:/config
+  #     - $DOCKERDIR/handbrake/watch:/watch
+  #   environment:
+  #     USER_ID: $PUID
+  #     GROUP_ID: $PGID
+  #     UMASK: 002
+  #     TZ: $TZ
+  #     KEEP_APP_RUNNING: 1
+  #     CLEAN_TMP_DIR: 1
+  #     DISPLAY_WIDTH: 1600
+  #     DISPLAY_HEIGHT: 960
+  #     AUTOMATED_CONVERSION_KEEP_SOURCE: 1
+  #     VNC_PASSWORD: $HANDBRAKE_VNC_PASSWD
 
   ############################# UTILITIES
  
@@ -434,7 +422,7 @@ services:
     image: amir20/dozzle:latest
     container_name: dozzle
     networks:
-      - npm_proxy
+      - nginx_proxy
     ports:
       - "8081:8080" # qBittorrent is using port 8080
     environment:
@@ -454,8 +442,8 @@ services:
     ports:
       - "82:80" # 80 and 81 are used by Nginx Proxy Manager
     volumes:
-      - $DOCKERDIR/appdata/filebrowser:/config 
-      - $USERDIR:/srv
+      - $DOCKERDIR/filebrowser:/config 
+      - $DATADIR:/srv
     environment:
       <<: *default-tz-puid-pgid
 
@@ -469,7 +457,7 @@ services:
     container_name: docker-gc
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock # Use Docker Socket Proxy and comment this line for improved security.
-      - $DOCKERDIR/appdata/docker-gc/docker-gc-exclude:/etc/docker-gc-exclude # Create empty file
+      - $DOCKERDIR/docker-gc/docker-gc-exclude:/etc/docker-gc-exclude # Create empty file
     environment:
       CRON: 0 0 0 * * ? # Everyday at midnight. Previously 0 0 * * *
       FORCE_IMAGE_REMOVAL: 1
