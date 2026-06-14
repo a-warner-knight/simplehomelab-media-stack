@@ -147,8 +147,8 @@ services:
       - VPN_KEEP_LOCAL_DNS=false #
       - VPN_FIREWALL_TYPE=auto #
       - VPN_HEALTHCHECK_ENABLED=false
-      - VPN_PIA_USER=p3990459 #
-      - VPN_PIA_PASS=rinT2Kty5y
+      - VPN_PIA_USER=${VPN_PIA_USER} #
+      - VPN_PIA_PASS=${VPN_PIA_PASS}
       - VPN_PIA_PREFERRED_REGION=AU Sydney #
       - VPN_PIA_DIP_TOKEN=no #
       - VPN_PIA_PORT_FORWARD_PERSIST=false #
